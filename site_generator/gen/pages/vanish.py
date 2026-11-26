@@ -61,12 +61,16 @@ def build(render, ctx, out_dir):
     class_changes = all((src / f).exists() for f in CLASS_CHANGE_FILES)
     if class_changes:
         extra += CLASS_CHANGE_FILES
+    # the two class-change tables are also listed under Downloads, with their row counts
+    class_change_rows = ([(f, max(sum(1 for _ in open(src / f, encoding="utf-8")) - 1, 0)) for f in CLASS_CHANGE_FILES]
+                         if class_changes else [])
     # copy exactly the files the page uses (meta.json, the point files, the downloads): nothing else from the
     # payload folder reaches the site, and nothing is deleted here (the site build starts from an empty tree)
     for name in ["meta.json"] + list(M["files"]) + list(M["downloads"]) + extra:
         shutil.copyfile(src / name, dst / name)
     render("atlas_vanish.html", "atlas/vanish.html", "../", nav="atlas", sub="vanish",
-           M=M, S=S, R=R, data=DATA, crumbs=CRUMBS, critique_checks_base=("../data/vanish/" if checks else ""), class_changes=class_changes)
+           M=M, S=S, R=R, data=DATA, crumbs=CRUMBS, critique_checks_base=("../data/vanish/" if checks else ""), class_changes=class_changes,
+           class_change_rows=class_change_rows)
     n_v = sum(b.get("n_vanish", 0) for f in [src / x for x in M["files"] if x.endswith("_model.json")]
               for b in json.loads(f.read_text())["blocks"].values() if b.get("contrast") == "C1")
     # the simple rule also carries the StIL candidate class; the model rule's is pending
