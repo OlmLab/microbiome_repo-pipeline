@@ -32,6 +32,8 @@ DATA = "../data/vanish/"      # payload, as seen from the page
 SENTENCES = "robustness_sentences.json"
 ROBUSTNESS = "robustness.json"
 CRITIQUE_CHECK_FILES = ["critique_checks_page_table.csv", "critique_checks_taxa.csv.gz"]
+# R2026.45: what the corrected run (persons by project + key) changed against the lists published until R2026.44
+CLASS_CHANGE_FILES = ["class_changes_summary.csv", "class_changes_taxa.csv"]
 
 
 def build(render, ctx, out_dir):
@@ -56,12 +58,15 @@ def build(render, ctx, out_dir):
     checks = all((src / f).exists() for f in CRITIQUE_CHECK_FILES)
     if checks:
         extra += CRITIQUE_CHECK_FILES
+    class_changes = all((src / f).exists() for f in CLASS_CHANGE_FILES)
+    if class_changes:
+        extra += CLASS_CHANGE_FILES
     # copy exactly the files the page uses (meta.json, the point files, the downloads): nothing else from the
     # payload folder reaches the site, and nothing is deleted here (the site build starts from an empty tree)
     for name in ["meta.json"] + list(M["files"]) + list(M["downloads"]) + extra:
         shutil.copyfile(src / name, dst / name)
     render("atlas_vanish.html", "atlas/vanish.html", "../", nav="atlas", sub="vanish",
-           M=M, S=S, R=R, data=DATA, crumbs=CRUMBS, critique_checks_base=("../data/vanish/" if checks else ""))
+           M=M, S=S, R=R, data=DATA, crumbs=CRUMBS, critique_checks_base=("../data/vanish/" if checks else ""), class_changes=class_changes)
     n_v = sum(b.get("n_vanish", 0) for f in [src / x for x in M["files"] if x.endswith("_model.json")]
               for b in json.loads(f.read_text())["blocks"].values() if b.get("contrast") == "C1")
     # the simple rule also carries the StIL candidate class; the model rule's is pending
