@@ -465,6 +465,15 @@ releases:
     doi: 10.5281/zenodo.24550631
     label: "data release: disease name with EFO and MONDO identifiers beside every condition label; condition labels revised after a check of unclear and free-text strings; values corrected after a comparison with Metalog and a blind audit, each confirmed against its source; new Condition explorer page"
 
+  - release_id: R2026.45
+    package_version: '1.35.1'
+    previous_package_version: '1.35.0'
+    previous_release_id: R2026.44
+    notes_file: RELEASE_NOTES_R2026.45.md
+    data_tag: data-v1.35.1
+    site_tag: site-v1.35.1
+    label: "site release: the VANISH / BloSSUM lists recomputed with persons identified by project and person key (the published run compared the key across projects); the data tables are those of 1.35.0"
+
 # Bitemporal columns appended (in this order) at the END of every fact table.
 columns:
   release_added: release_added        # str; release id (numbered) or historical package semver

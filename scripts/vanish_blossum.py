@@ -40,6 +40,23 @@ INFANT = ["infant", "neonate"]
 CONTRASTS = [("C1", "ext", "hdi"), ("C2", "ext", "stated"),
              ("C3", "strict", "hdi"), ("C4", "broad", "hdi")]
 PRIMARY = "C1"
+# Exploratory critique checks (all default off; CRITIQUE_CHECKS.md). NI definitions that only an
+# --extra-contrast can name: (stated lifestyles, external labels). The reference group of an extra
+# contrast is the reference group of the primary definition ("ext"), so only the NI side changes.
+EXTRA_NI_DEFS = {"hg": (["hunter_gatherer"], []),          # stated hunter_gatherer only
+                 "hgext": (["hunter_gatherer"], ["H-G"]),  # plus the external label H-G
+                 "nonhg": (["indigenous_community", "pastoralist", "traditional_agriculturalist"],
+                           ["Transitional"])}
+# --exclude-recorded-condition keeps a sample when health_condition is empty, "unknown",
+# "healthy_control", or free text that starts with "healthy"; every other value is a recorded condition.
+HEALTHY_EXACT = {"healthy_control", "unknown"}
+
+
+def has_recorded_condition(values):
+    v = pd.Series(values).astype("object")
+    txt = v.fillna("").astype(str).str.strip()
+    low = txt.str.lower()
+    return ((txt != "") & ~low.isin(HEALTHY_EXACT) & ~low.str.startswith("healthy")).values
 PEN_SD = 2.5            # A3: penalty -b1^2 / (2 * 2.5^2)
 S_LO, S_HI = 0.01, 12.0  # A3 (v2): bound on the cohort sd
 S_STARTS = (0.05, 0.5, 1.5)
@@ -70,11 +87,15 @@ def plog(out, msg):
 
 def group_label(d, ni_def, reference):
     """NI / REF / None per sample (METHOD v2 A2). Returns (labels, counts of conflicts)."""
-    stated_ni = {"strict": NI_STRICT, "broad": NI_BROAD, "ext": NI_STRICT}[ni_def]
+    extra = EXTRA_NI_DEFS.get(ni_def)
+    if extra is not None:
+        stated_ni, ext_names = list(extra[0]), list(extra[1])
+    else:
+        stated_ni, ext_names = {"strict": NI_STRICT, "broad": NI_BROAD, "ext": NI_STRICT}[ni_def], EXT_NI
     is_ni = d.lifestyle.isin(stated_ni)
-    ext_ni = d.ext_label.isin(EXT_NI) if "ext_label" in d.columns else pd.Series(False, index=d.index)
+    ext_ni = d.ext_label.isin(ext_names) if "ext_label" in d.columns else pd.Series(False, index=d.index)
     conflict = ext_ni & (d.lifestyle == "urban_industrialized")
-    if ni_def in ("ext", "broad"):
+    if ni_def in ("ext", "broad") or extra is not None:
         is_ni = is_ni | (ext_ni & ~conflict)
     if ni_def == "broad":
         is_ni = is_ni | d.lifestyle.isin(["rural_non_industrialized"])
@@ -82,6 +103,11 @@ def group_label(d, ni_def, reference):
         is_ref = d.lifestyle == "urban_industrialized"
     else:
         is_ref = d.hdi_high & (d.lifestyle.isna() | (d.lifestyle == "urban_industrialized"))
+    if extra is not None:
+        # same reference group as the primary NI definition: a sample that is NI (or has no group)
+        # there is never a reference sample here
+        g0, _, _ = group_label(d, "ext", reference)
+        is_ref = is_ref & (g0 == "REF").fillna(False).astype(bool)
     g = pd.Series(pd.NA, index=d.index, dtype="object")
     g[is_ref] = "REF"
     g[is_ni] = "NI"          # an NI label wins; REF is "not in the NI group of the contrast"
@@ -97,8 +123,9 @@ def md5key(s):
     return hashlib.md5(s.encode("utf-8")).hexdigest()
 
 
-def _con(work, memory_limit, threads=4):
+def _con(work, memory_limit, threads=None):
     import duckdb
+    threads = int(os.environ.get("VB_DUCKDB_THREADS", "4")) if threads is None else threads
     con = duckdb.connect()
     con.execute("SET memory_limit=?", [memory_limit])
     con.execute("SET threads=?", [threads])
@@ -108,7 +135,8 @@ def _con(work, memory_limit, threads=4):
     return con
 
 
-def load_samples(package, sandpiper_dir, hdi_path, work, memory_limit="3GB", external=None):
+def load_samples(package, sandpiper_dir, hdi_path, work, memory_limit="3GB", external=None,
+                 with_condition=False, person_scope="key"):
     """Stage 1a, out of core: one row per QC-clean gut_stool specimen with a profile (METHOD 2.1-2.4, 2.8).
 
     Reads only the needed columns of the package tables through DuckDB and writes _work/samples_clean.parquet.
@@ -120,12 +148,16 @@ def load_samples(package, sandpiper_dir, hdi_path, work, memory_limit="3GB", ext
     qc = " AND ".join("NOT coalesce(q.%s, false)" % f for f in QC_FLAGS)
     qccols = ", ".join(QC_FLAGS)
     out = os.path.join(work, "samples_clean.parquet")
+    hc = "m.health_condition, " if with_condition else ""
+    pkey = "coalesce(nullif(m.person_key, ''), m.sample_key)"
+    person_sql = {"key": pkey, "project": "m.study_accession || '|' || " + pkey,
+                  "group": "coalesce(nullif(s.study_group_id, ''), m.study_accession) || '|' || " + pkey}[person_scope]
     con.execute(f"""
         COPY (
-          SELECT m.sample_key, m.study_accession,
+          SELECT {hc}m.sample_key, m.study_accession,
                  coalesce(nullif(s.study_group_id, ''), m.study_accession) AS cohort,
                  m.age_category, m.lifestyle, m.country,
-                 coalesce(nullif(m.person_key, ''), m.sample_key) AS person,
+                 {person_sql} AS person,
                  q.root_coverage_sum, md5(m.sample_key) AS order_key
           FROM read_parquet('{md}') m
           JOIN (SELECT sample_key, root_coverage_sum, {qccols} FROM read_parquet('{summ}')) q
@@ -160,6 +192,9 @@ def load_samples(package, sandpiper_dir, hdi_path, work, memory_limit="3GB", ext
     high = sorted(set(hdi.loc[hdi.band == "high", "iso2"].astype(str)))
     d["hdi_high"] = d.country.isin(high)
     counts["n_high_hdi_countries"] = len(high)
+    if with_condition:
+        d["has_condition"] = has_recorded_condition(d.health_condition.values)
+        counts["n_recorded_condition"] = int(d.has_condition.sum())
     return d.reset_index(drop=True), counts
 
 
@@ -443,7 +478,7 @@ def extract_profiles(sandpiper_dir, keys, levels, work, memory_limit="3GB"):
     return {lev: files[lev] for lev in levels if lev in files}, rowcounts
 
 
-def level_arrays(files, lev, keys, work, memory_limit="3GB"):
+def level_arrays(files, lev, keys, work, memory_limit="3GB", min_relabund=0.0):
     """Sparse (sample position, taxon code, relabund) arrays for one level. No dense matrix."""
     con = _con(work, memory_limit)
     lf, tf = files[lev]
@@ -455,7 +490,9 @@ def level_arrays(files, lev, keys, work, memory_limit="3GB"):
     arr = con.execute(f"""
         SELECT s.upos AS pos, t.tcode AS code, p.relabund
         FROM read_parquet('{lf}') p JOIN sel s ON p.sample_key = s.sample_key
-        JOIN tax t ON p.taxon = t.taxon""").df()
+        JOIN tax t ON p.taxon = t.taxon"""
+        + ((" WHERE p.relabund >= %r" % float(min_relabund)) if min_relabund and min_relabund > 0 else "")
+        ).df()
     con.close()
     return {"pos": arr.pos.values.astype(np.int32), "code": arr.code.values.astype(np.int32),
             "relabund": arr.relabund.values.astype(np.float64),
@@ -1550,17 +1587,80 @@ def main():
                     help="JSON with the agreement summary of the independent implementation")
     ap.add_argument("--calibration-choice", default=None,
                     help="which single threshold relaxation of A6 was adopted, or 'default'")
+    # exploratory critique checks; with none of these given the run is the published method
+    ap.add_argument("--contrasts", default=None,
+                    help="comma list of contrast names to run (default: C1,C2,C3,C4 and every --extra-contrast)")
+    ap.add_argument("--extra-contrast", action="append", default=[],
+                    help="NAME:NI_DEF:REFERENCE with NI_DEF in %s, e.g. C5:hg:hdi" % sorted(EXTRA_NI_DEFS))
+    ap.add_argument("--strata", default="adult,infant")
+    ap.add_argument("--min-relabund", type=float, default=0.0,
+                    help="detection = relative abundance >= this fraction (0: any profile row, the published rule)")
+    ap.add_argument("--exclude-recorded-condition", action="store_true",
+                    help="drop samples with a recorded health condition before the selection")
+    ap.add_argument("--skip-simple", action="store_true", help="--stage all without the simple rule")
+    ap.add_argument("--skip-calibration", action="store_true",
+                    help="no threshold calibration grid and no shuffled-label check")
+    ap.add_argument("--person-scope", default="key", choices=["key", "project", "group"],
+                    help="one sample per person: key = person_key alone (published; person_key is unique only within "
+                         "a project), project = project accession + person_key, group = project group + person_key")
+    ap.add_argument("--write-selection", action="store_true",
+                    help="write selection.csv.gz (the samples of every analysis)")
     a = ap.parse_args()
     t_start = time.time()
     levels = [x.strip() for x in a.levels.split(",") if x.strip()]
     os.makedirs(a.out, exist_ok=True)
     work = os.path.join(a.out, "_work")
     os.makedirs(work, exist_ok=True)
+    contrasts = list(CONTRASTS)
+    extra_names = []
+    for spec in a.extra_contrast:
+        parts = spec.split(":")
+        if len(parts) != 3 or parts[1] not in EXTRA_NI_DEFS or parts[2] not in ("hdi", "stated") \
+                or parts[0] in [c[0] for c in contrasts]:
+            ap.error("bad --extra-contrast %r" % spec)
+        contrasts.append(tuple(parts))
+        extra_names.append(parts[0])
+    if a.contrasts:
+        want = [x.strip() for x in a.contrasts.split(",") if x.strip()]
+        unknown = [x for x in want if x not in [c[0] for c in contrasts]]
+        if unknown:
+            ap.error("unknown contrast(s) %s" % unknown)
+        contrasts = [c for c in contrasts if c[0] in want]
+    strata = [x.strip() for x in a.strata.split(",") if x.strip()]
+    if any(x not in ("adult", "infant") for x in strata):
+        ap.error("--strata takes adult and/or infant")
+    # an output directory holds one configuration: its cache (_work) must not be shared between settings
+    cfg = {"min_relabund": float(a.min_relabund), "exclude_recorded_condition": bool(a.exclude_recorded_condition),
+           "contrasts": [list(c) for c in contrasts], "strata": strata, "cap": int(a.cap),
+           "person_scope": a.person_scope}
+    cfg_default = {"min_relabund": 0.0, "exclude_recorded_condition": False,
+                   "contrasts": [list(c) for c in CONTRASTS], "strata": ["adult", "infant"], "cap": int(a.cap),
+                   "person_scope": "key"}
+    cfg_file = os.path.join(a.out, "check_config.json")
+    if a.stage != "page":
+        if os.path.exists(cfg_file):
+            old = json.load(open(cfg_file))
+            if {k: old.get(k, cfg_default[k]) for k in cfg} != cfg:
+                sys.exit("this --out was made with other check settings (%s); use a new --out" % cfg_file)
+        elif cfg != cfg_default:
+            if os.path.isdir(os.path.join(work, "obs")) and os.listdir(os.path.join(work, "obs")):
+                sys.exit("this --out holds a cache made without check settings; use a new --out")
+            try:
+                ver = json.load(open(os.path.join(os.path.dirname(os.path.abspath(a.package)), "package",
+                                                  "VERSION.json")))
+            except Exception:
+                try:
+                    ver = json.load(open(os.path.join(a.package, "VERSION.json")))
+                except Exception:
+                    ver = {}
+            json.dump(dict(cfg, package=os.path.abspath(a.package),
+                           package_version=ver.get("package_version"), release_id=ver.get("release_id")),
+                      open(cfg_file, "w"), indent=1)
     base = (a.q, a.min_score, a.min_dprev, a.p_loco)
     do_obs = a.stage in ("all", "obs", "perm", "classes")
     do_perm = a.stage in ("all", "perm")
     do_class = a.stage in ("all", "classes")
-    do_simple = a.stage in ("all", "simple")
+    do_simple = a.stage in ("all", "simple") and not (a.skip_simple and a.stage == "all")
     if a.stage == "page":
         page_stage(a.out, work, a.package, method=a.method, background=a.background,
                    second=a.second_implementation_summary, calibration_choice=a.calibration_choice,
@@ -1570,10 +1670,39 @@ def main():
     plog(a.out, "start stage=%s jobs=%d levels=%s B=%d/%d" % (a.stage, a.jobs, ",".join(levels),
                                                               a.permutations, a.permutations_sens))
 
-    d, counts = load_samples(a.package, a.sandpiper_dir, a.hdi, work, a.memory_limit, a.external_labels)
+    d, counts = load_samples(a.package, a.sandpiper_dir, a.hdi, work, a.memory_limit, a.external_labels,
+                             with_condition=a.exclude_recorded_condition, person_scope=a.person_scope)
+    if a.exclude_recorded_condition:
+        # counts with and without the exclusion, and the recorded values, for every analysis
+        xrows, vrows = [], []
+        d_all = d
+        d = d_all[~d_all.has_condition].reset_index(drop=True)
+        for cname, ni_def, ref in contrasts:
+            for stratum in strata:
+                s0, _ = select(d_all, ni_def, ref, stratum, a.cap)
+                s1, _ = select(d, ni_def, ref, stratum, a.cap)
+                for grp in ("NI", "REF"):
+                    b = s0[s0.group == grp] if len(s0) else s0
+                    k = s1[s1.group == grp] if len(s1) else s1
+                    xrows.append(dict(contrast=cname, stratum=stratum, group=grp,
+                                      n_published_rule=int(len(b)),
+                                      n_with_recorded_condition=int(b.has_condition.sum()) if len(b) else 0,
+                                      cohorts_published_rule=int(b.cohort.nunique()) if len(b) else 0,
+                                      n_after_exclusion=int(len(k)),
+                                      cohorts_after_exclusion=int(k.cohort.nunique()) if len(k) else 0,
+                                      n_in_both=int(len(set(b.sample_key) & set(k.sample_key))) if len(b) and len(k) else 0))
+                    if len(b):
+                        vc = b.health_condition.fillna("(empty)").astype(str).value_counts()
+                        for val, cnt in vc.items():
+                            vrows.append(dict(contrast=cname, stratum=stratum, group=grp, health_condition=val,
+                                              n=int(cnt), excluded=bool(has_recorded_condition([None if val == "(empty)" else val])[0])))
+        pd.DataFrame(xrows).to_csv(os.path.join(a.out, "condition_exclusion.csv"), index=False)
+        pd.DataFrame(vrows).to_csv(os.path.join(a.out, "condition_values.csv"), index=False)
+        plog(a.out, "exclude-recorded-condition: %d of %d QC-clean samples dropped" % (
+            int(d_all.has_condition.sum()), len(d_all)))
     sels, ameta = {}, {}
-    for cname, ni_def, ref in CONTRASTS:
-        for stratum in ("adult", "infant"):
+    for cname, ni_def, ref in contrasts:
+        for stratum in strata:
             sub, meta = select(d, ni_def, ref, stratum, a.cap)
             sels[(cname, stratum)] = sub
             ameta[(cname, stratum)] = dict(meta, ni_def=ni_def, reference=ref)
@@ -1615,15 +1744,21 @@ def main():
     if do_class or a.stage == "prep":
         pd.DataFrame(grows).to_csv(os.path.join(a.out, "groups.csv"), index=False)
         pd.DataFrame(crows).to_csv(os.path.join(a.out, "cohorts.csv"), index=False)
+    if a.write_selection:
+        selrows = [s.assign(contrast=cn, stratum=stm)[["contrast", "stratum", "sample_key", "group", "cohort",
+                                                       "label_src", "depth_log10"]]
+                   for (cn, stm), s in sels.items() if len(s)]
+        if selrows:
+            pd.concat(selrows, ignore_index=True).to_csv(os.path.join(a.out, "selection.csv.gz"), index=False)
 
     cset = carter_sets(a.carter_mapped)
     cctx = carter_context(a.carter_lists, a.carter_cohort_check)
     results, analyses, calib, a7rows = [], [], [], []
     if do_obs:
         for lev in levels:
-            L = level_arrays(files, lev, keys, work, a.memory_limit)
-            for cname, ni_def, ref in CONTRASTS:
-                for stratum in ("adult", "infant"):
+            L = level_arrays(files, lev, keys, work, a.memory_limit, a.min_relabund)
+            for cname, ni_def, ref in contrasts:
+                for stratum in strata:
                     sub = sels[(cname, stratum)]
                     m = ameta[(cname, stratum)]
                     key = ana_key(lev, cname, stratum)
@@ -1636,7 +1771,8 @@ def main():
                         analyses.append(dict(row0, estimable=False, note="not estimable"))
                         continue
                     obs, st = observed_stage(sub, L, len(keys), a.jobs, key, work, a.out)
-                    nperm = a.permutations if cname in ("C1", "C2") else a.permutations_sens
+                    nperm = a.permutations if (cname in ("C1", "C2") or cname in extra_names) \
+                        else a.permutations_sens
                     if do_perm:
                         perm_stage(sub, obs, st, a.jobs, key, work, a.out, nperm, a.perm_block)
                     if not do_class:
@@ -1651,7 +1787,8 @@ def main():
                     q = bh(p)
                     score = obs.score_log2or.values
                     dprev = (obs.prev_ni_cohort_mean - obs.prev_ref_cohort_mean).values
-                    grid = [base] if not (lev == "species" and cname == PRIMARY and stratum == "adult") else None
+                    grid = [base] if (a.skip_calibration or
+                                      not (lev == "species" and cname == PRIMARY and stratum == "adult")) else None
                     cand = _cand_mask(q, score, dprev, *base[:3])
                     union = set(obs.code.values[cand])
                     # METHOD v2 section D: StIL candidates, adults only (D1), refits added to the same union
@@ -1704,7 +1841,8 @@ def main():
                     if grid is None:
                         calib += [dict(level=lev, contrast=cname, stratum=stratum, **x) for x in
                                   calibration(obs, q, score, dprev, sub, st, a.jobs, key, work, base, cset)]
-                    if lev == "species" and cname in ("C1", "C2") and stratum == "adult":
+                    if lev == "species" and cname in ("C1", "C2") and stratum == "adult" \
+                            and not a.skip_calibration:
                         cnt = np.load(os.path.join(work, "obs", key + "_counts.npz"))
                         a7rows += [dict(contrast=cname, **x) for x in
                                    shuffled_label_check(sub, st, obs, T, B1, cnt, a.jobs, key, work,

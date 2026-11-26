@@ -267,7 +267,8 @@ VANISH_ARGS = --package $(PKG_OUT) --sandpiper-dir $(GUT_SANDPIPER_DIR) --hdi $(
 	  --stil-min-prev 0.20 --stil-max-score 1.0 --published-lists $(SIDE_PAGES)/track_a/lit/published_lists.csv \
 	  --carter-mapped $(SIDE_PAGES)/track_a/impl1/carter_mapped.csv --carter-lists $(SIDE_PAGES)/track_a/lit/carter_lists.csv \
 	  --carter-cohort-check $(SIDE_PAGES)/for_editor/lifestyle_candidates/carter_s4_bioprojects_in_catalog.csv \
-	  --method $(SIDE_PAGES)/track_a/METHOD_v2.md
+	  --method $(SIDE_PAGES)/track_a/METHOD_v2.md --person-scope project
+# R2026.45: a person is project + person_key (the key is unique only within a project); without the option the script behaves as the run published until R2026.44
 
 vanish:          ## R2026.42: Insights › VANISH / BloSSUM — full run on the built package (≈ 11 h at 6 jobs, no model cost, resumable; 3 GB RAM); then `make vanish-page`
 	$(PY) scripts/vanish_blossum.py $(VANISH_ARGS) --stage all
