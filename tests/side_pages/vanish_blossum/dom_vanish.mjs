@@ -355,8 +355,8 @@ if (hasChecks) {
   const items = Array.from(sec.querySelectorAll("ul li")).map((x) => text(x));
   if (longer) {
     const line = P.q("#vb-longer-checks");
-    ok("the three longer checks are reported as run, with a link to their section",
-       !!line && /have now been run/i.test(text(line)) && !!line.querySelector('a[href="#critique-checks"]') && items.length === 0,
+    ok("the three longer checks are reported as run on the earlier selection, with a link to their section",
+       !!line && /have been run on the earlier sample selection/i.test(text(line)) && /not been repeated on the corrected lists/i.test(text(line)) && !!line.querySelector('a[href="#critique-checks"]') && items.length === 0,
        text(line || sec).slice(0, 160));
     ok("the two exploratory sections are not named alike",
        text(sec.querySelector("summary")) !== text(P.q("#critique-checks summary")) &&
