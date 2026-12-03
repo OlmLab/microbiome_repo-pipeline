@@ -1,3 +1,13 @@
+# RESTART_HERE — Microbiome Repo (v19, 2026-12-03, after R2026.45)
+
+**State**: R2026.45 / 1.35.1 is published (3 December 2026; DOI 10.5281/zenodo.24800999; build date 2026-11-26). It is a site
+release: the data tables are those of 1.35.0. It carries the VANISH / BloSSUM lists recomputed with a person identified by project
+and `person_key` (`scripts/vanish_blossum.py --person-scope project`, passed by the Makefile), the reissued METHOD_v2.md, and the
+class-change tables as page downloads. The section of three longer checks on that page is the one published in R2026.44 and states
+that it used the earlier selection; it was not rerun. Zenodo did not archive the first GitHub release of data-v1.35.1; deleting the
+release and rerunning its workflow run (tag unchanged) fixed it, as for data-v1.30.0. If a Zenodo record has not appeared within a
+few minutes of the release, do the same (owner approval first).
+
 # RESTART_HERE — Microbiome Repo (v18, 2026-11-25, after R2026.44)
 
 **State**: R2026.44 / 1.35.0 is published (25 November 2026 MST; DOI 10.5281/zenodo.24550631). It is the final data release of the grant: disease

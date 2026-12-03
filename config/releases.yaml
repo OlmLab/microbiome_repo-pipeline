@@ -472,6 +472,7 @@ releases:
     notes_file: RELEASE_NOTES_R2026.45.md
     data_tag: data-v1.35.1
     site_tag: site-v1.35.1
+    doi: 10.5281/zenodo.24800999
     label: "site release: the VANISH / BloSSUM lists recomputed with persons identified by project and person key (the published run compared the key across projects); the data tables are those of 1.35.0"
 
 # Bitemporal columns appended (in this order) at the END of every fact table.
