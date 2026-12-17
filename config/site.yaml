@@ -60,7 +60,7 @@ github:
 
 about:                                    # About section (site_generator/gen/templates/about.html, base.html footer); nothing is hard-coded in templates
   lab_name: "Olm Lab at the University of Colorado Boulder"
-  lab_url: "https://www.colorado.edu/lab/olm/"
+  lab_url: "https://olmlab.colorado.edu/"
   funder_name: "Anthropic's AI for Science program"
   funder_url: "https://www.anthropic.com/news/ai-for-science-program"
   # CU Boulder brand header (site name + affiliation, styleguide.colorado.edu/branding) and policy page contact
