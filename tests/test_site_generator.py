@@ -179,7 +179,7 @@ def test_nav_order_and_about(site_new):
     lead = htmlmod.unescape(about[about.index('<p class="lead">'):about.index('</p>', about.index('<p class="lead">'))])
     a = SITE_CFG['about']
     assert a['lab_url'] in lead and a['funder_url'] in lead and a['lab_name'] in lead and a['funder_name'] in lead
-    assert 'https://www.colorado.edu/lab/olm/' in lead and 'https://www.anthropic.com/news/ai-for-science-program' in lead
+    assert 'https://olmlab.colorado.edu/' in lead and 'https://www.anthropic.com/news/ai-for-science-program' in lead
     for sub in ('about/scope.html', 'about/methods.html', 'about/sources.html', 'fields/index.html'):
         assert (site_new / sub).exists()
     assert 'fields/index.html' in about and 'id="cite"' in about
